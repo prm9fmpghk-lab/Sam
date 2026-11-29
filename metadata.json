@@ -1,0 +1,6 @@
+{
+  "name": "منصة أحاديث العقيدة المعتمدة",
+  "description": "منصة تأصيلية متخصصة لحفظ وضبط ١٠٩ حديثاً نبوياً مسنداً في أصول التوحيد والإيمان، بتلاوات متقنة ونظام تسميع ذكي متطور.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
