@@ -275,7 +275,7 @@ function ensurePdfCurriculumMigration() {
     .prepare('SELECT value FROM app_settings WHERE key = ?')
     .get('curriculum_version') as { value: string } | undefined;
 
-  if (versionRow?.value === 'pdf_109_v1') {
+  if (versionRow?.value === 'pdf_109_v2') {
     return;
   }
 
@@ -286,6 +286,7 @@ function ensurePdfCurriculumMigration() {
     db.exec('DELETE FROM hadiths;');
     db.exec('DELETE FROM chapters;');
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('chapters', 'hadiths');");
+    db.exec("DELETE FROM app_settings WHERE key IN ('audio_seed_alnassi_v1', 'audio_seed_alnassi_v2');");
 
     const insertChapter = db.prepare(
       `INSERT INTO chapters (id, title, subtitle, description, icon, sort_order, created_at)
@@ -319,7 +320,7 @@ function ensurePdfCurriculumMigration() {
     }
 
     db.prepare(
-      `INSERT INTO app_settings (key, value) VALUES ('curriculum_version', 'pdf_109_v1')
+      `INSERT INTO app_settings (key, value) VALUES ('curriculum_version', 'pdf_109_v2')
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
     ).run();
 
@@ -332,18 +333,18 @@ function ensurePdfCurriculumMigration() {
 
 const ALNASSI_RECITER_NAME = 'عبدالرحمن بن ياسر النسي';
 const ALNASSI_CLIP_DURATIONS: number[] = [
-  106, 22, 30, 18, 19, 33, 20, 63, 39, 19, 54, 32, 16, 104, 16, 22, 26, 83, 17, 24,
-  17, 13, 50, 44, 18, 49, 31, 36, 22, 70, 26, 14, 22, 39, 27, 18, 24, 22, 15, 18,
-  23, 12, 17, 69, 31, 14, 22, 16, 19, 34, 47, 14, 38, 15, 46, 22, 31, 27, 20, 28,
-  40, 25, 21, 30, 22, 40, 26, 41, 40, 16, 50, 17, 13, 15, 25, 23, 38, 19, 23, 27,
-  21, 13, 24, 14, 84, 15, 21, 22, 35, 11, 18, 17, 17, 10, 11, 42, 16, 9, 66, 86,
+  106, 22, 30, 18, 19, 33, 20, 63, 39, 19, 54, 33, 17, 102, 16, 22, 26, 83, 17, 24,
+  17, 13, 50, 44, 18, 49, 31, 36, 22, 70, 26, 14, 22, 39, 27, 19, 24, 22, 15, 18,
+  23, 12, 17, 69, 32, 14, 22, 17, 19, 34, 48, 14, 38, 15, 46, 22, 31, 27, 20, 28,
+  40, 25, 21, 30, 22, 40, 26, 41, 40, 16, 50, 18, 13, 15, 25, 23, 38, 19, 23, 27,
+  21, 13, 24, 14, 85, 15, 21, 22, 35, 11, 18, 18, 17, 10, 11, 42, 16, 9, 67, 86,
   42, 30, 28, 13, 19, 12, 18, 23, 22,
 ];
 
 function ensureAlnassiReciterTracks() {
   const doneRow = db
     .prepare('SELECT value FROM app_settings WHERE key = ?')
-    .get('audio_seed_alnassi_v1') as { value: string } | undefined;
+    .get('audio_seed_alnassi_v2') as { value: string } | undefined;
 
   if (doneRow?.value === '1') {
     return;
@@ -359,9 +360,14 @@ function ensureAlnassiReciterTracks() {
       `INSERT INTO reciter_tracks (id, hadith_id, reciter_name, type, file_name, src, is_active, sort_order, updated_at)
        VALUES (?, ?, ?, 'file', ?, ?, ?, ?, ?)`
     );
+    const updateTrack = db.prepare(
+      `UPDATE reciter_tracks
+       SET reciter_name = ?, type = 'file', file_name = ?, src = ?, updated_at = ?
+       WHERE id = ?`
+    );
     const updateDuration = db.prepare('UPDATE hadiths SET duration_seconds = ? WHERE id = ?');
 
-    let insertedAny = false;
+    let syncedCount = 0;
     for (let idx = 0; idx < ALNASSI_CLIP_DURATIONS.length; idx++) {
       const hadithId = idx + 1;
       const padded = String(hadithId).padStart(3, '0');
@@ -388,14 +394,22 @@ function ensureAlnassiReciterTracks() {
           sortOrder,
           now
         );
-        insertedAny = true;
+      } else {
+        updateTrack.run(
+          ALNASSI_RECITER_NAME,
+          fileName,
+          `/api/audio/${fileName}`,
+          now,
+          trackId
+        );
       }
       updateDuration.run(ALNASSI_CLIP_DURATIONS[idx], hadithId);
+      syncedCount++;
     }
 
-    if (insertedAny) {
+    if (syncedCount === ALNASSI_CLIP_DURATIONS.length) {
       db.prepare(
-        `INSERT INTO app_settings (key, value) VALUES ('audio_seed_alnassi_v1', '1')
+        `INSERT INTO app_settings (key, value) VALUES ('audio_seed_alnassi_v2', '1')
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
       ).run();
     }

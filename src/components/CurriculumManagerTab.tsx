@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react';
-import type { Chapter, Hadith } from '../types';
+import { useState, useEffect, useRef } from 'react';
+import type { Chapter, Hadith, HadithAudioCollection } from '../types';
 import { getEndTakhrijPhrase, getTakhrijPublisher, toArabicDigits } from '../data/constants';
+import { ReciterQuickAddCard } from './ReciterQuickAddCard';
 
 interface CurriculumManagerTabProps {
   chapters: Chapter[];
   hadiths: Hadith[];
+  customAudios: Record<number, HadithAudioCollection>;
   onCreateChapter: (payload: {
     title: string;
     subtitle: string;
@@ -21,6 +23,14 @@ interface CurriculumManagerTabProps {
   onUpdateHadith: (id: number, payload: Partial<Omit<Hadith, 'id'>>) => Promise<void>;
   onReorderHadiths: (orderedIds: number[]) => Promise<void>;
   onDeleteHadith: (id: number) => Promise<void>;
+  onUploadReciterFile: (
+    hadithId: number,
+    reciterName: string,
+    file: Blob,
+    fileName: string
+  ) => Promise<void>;
+  onSetActiveReciter: (hadithId: number, reciterId: string) => Promise<void>;
+  onDeleteReciterTrack: (hadithId: number, reciterId: string) => Promise<void>;
   onShowToast: (title: string, description: string, icon?: string) => void;
 }
 
@@ -36,6 +46,7 @@ const CHAPTER_ICONS = [
 export function CurriculumManagerTab({
   chapters,
   hadiths,
+  customAudios,
   onCreateChapter,
   onUpdateChapter,
   onReorderChapters,
@@ -44,6 +55,9 @@ export function CurriculumManagerTab({
   onUpdateHadith,
   onReorderHadiths,
   onDeleteHadith,
+  onUploadReciterFile,
+  onSetActiveReciter,
+  onDeleteReciterTrack,
   onShowToast,
 }: CurriculumManagerTabProps) {
   const [subMode, setSubMode] = useState<'hadiths_edit' | 'hadiths_add' | 'chapters'>('hadiths_edit');
@@ -52,6 +66,9 @@ export function CurriculumManagerTab({
   const [hadithSearch, setHadithSearch] = useState('');
   const [filterChapterId, setFilterChapterId] = useState<number | 'all'>('all');
   const [selectedHadithId, setSelectedHadithId] = useState<number>(hadiths[0]?.id ?? 1);
+  const [isSavingHadith, setIsSavingHadith] = useState(false);
+  const matnTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const benefitTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editNarrator, setEditNarrator] = useState('');
   const [editMatn, setEditMatn] = useState('');
@@ -101,6 +118,37 @@ export function CurriculumManagerTab({
     }
   }, [selectedHadith]);
 
+  // Auto-resize the full hadith text & benefit textareas so the entire text is always visible
+  useEffect(() => {
+    const el = matnTextareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.max(160, el.scrollHeight + 8)}px`;
+    }
+  }, [editMatn, selectedHadith?.id, subMode]);
+
+  useEffect(() => {
+    const el = benefitTextareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.max(76, el.scrollHeight + 6)}px`;
+    }
+  }, [editBenefit, selectedHadith?.id, subMode]);
+
+  const hasUnsavedHadithChanges = Boolean(
+    selectedHadith &&
+      (editChapterId !== selectedHadith.chapterId ||
+        editTitle !== selectedHadith.title ||
+        editNarrator !== selectedHadith.narrator ||
+        editMatn !== selectedHadith.matn ||
+        editSource !== selectedHadith.source ||
+        editGrade !== selectedHadith.grade ||
+        editBenefit !== selectedHadith.benefit ||
+        editDisplayNumber !== (selectedHadith.displayNumber ?? selectedHadith.id))
+  );
+
+  const editMatnWordCount = editMatn.trim() ? editMatn.trim().split(/\s+/).length : 0;
+
   const filteredHadiths = hadiths.filter((h) => {
     const matchesCh = filterChapterId === 'all' || h.chapterId === filterChapterId;
     const q = hadithSearch.trim();
@@ -121,17 +169,33 @@ export function CurriculumManagerTab({
       onShowToast('حقول مطلوبة', 'أدخل العنوان والراوي ونص الحديث.', 'info');
       return;
     }
-    await onUpdateHadith(selectedHadith.id, {
-      chapterId: editChapterId,
-      title: editTitle.trim(),
-      narrator: editNarrator.trim(),
-      matn: editMatn.trim(),
-      source: editSource.trim() || 'متفق عليه',
-      grade: editGrade.trim() || 'سند محقق',
-      benefit: editBenefit.trim(),
-      displayNumber: editDisplayNumber,
-      blankKeywords: selectedHadith.blankKeywords || [],
-    });
+    try {
+      setIsSavingHadith(true);
+      await onUpdateHadith(selectedHadith.id, {
+        chapterId: editChapterId,
+        title: editTitle.trim(),
+        narrator: editNarrator.trim(),
+        matn: editMatn.trim(),
+        source: editSource.trim() || 'متفق عليه',
+        grade: editGrade.trim() || 'سند محقق',
+        benefit: editBenefit.trim(),
+        displayNumber: editDisplayNumber,
+        blankKeywords: selectedHadith.blankKeywords || [],
+      });
+      onShowToast(
+        'تم حفظ تعديلات الحديث',
+        'تم تحديث نص الحديث وبياناته وأصبح ظاهراً للطلاب مباشرة.',
+        'check_circle'
+      );
+    } catch (err) {
+      onShowToast(
+        'تعذر حفظ التعديلات',
+        err instanceof Error ? err.message : 'يرجى المحاولة مرة أخرى.',
+        'error'
+      );
+    } finally {
+      setIsSavingHadith(false);
+    }
   };
 
   const handleMoveHadithOrder = async (hadithId: number, direction: -1 | 1) => {
@@ -267,6 +331,7 @@ export function CurriculumManagerTab({
               {filteredHadiths.map((h) => {
                 const isSelected = selectedHadith?.id === h.id;
                 const dispNum = h.displayNumber ?? h.id;
+                const recitersCount = customAudios[h.id]?.tracks?.length || 0;
 
                 return (
                   <div
@@ -300,11 +365,15 @@ export function CurriculumManagerTab({
                           {h.title}
                         </div>
                         <div
-                          className={`text-[11px] truncate ${
+                          className={`text-[11px] truncate flex items-center gap-1.5 ${
                             isSelected ? 'text-primary-fixed' : 'text-on-surface-variant'
                           }`}
                         >
-                          الراوي: {h.narrator}
+                          <span className="truncate">الراوي: {h.narrator}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0 font-semibold">
+                            {toArabicDigits(recitersCount)} قارئ
+                          </span>
                         </div>
                       </div>
                     </button>
@@ -436,13 +505,40 @@ export function CurriculumManagerTab({
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-on-surface block mb-1">نص الحديث الشريف</label>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-primary flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-base text-secondary">menu_book</span>
+                    <span>نص الحديث الشريف كاملاً (قابل للتعديل المباشر)</span>
+                  </label>
+                  <div className="flex items-center gap-2 text-[11px] text-secondary font-semibold tabular-nums">
+                    <span>{toArabicDigits(editMatnWordCount)} كلمة</span>
+                    {hasUnsavedHadithChanges && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditChapterId(selectedHadith.chapterId);
+                          setEditTitle(selectedHadith.title);
+                          setEditNarrator(selectedHadith.narrator);
+                          setEditMatn(selectedHadith.matn);
+                          setEditSource(selectedHadith.source);
+                          setEditGrade(selectedHadith.grade);
+                          setEditBenefit(selectedHadith.benefit);
+                          setEditDisplayNumber(selectedHadith.displayNumber ?? selectedHadith.id);
+                        }}
+                        className="text-error hover:underline cursor-pointer"
+                      >
+                        استعادة النص الأصلي
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <textarea
-                  rows={5}
+                  ref={matnTextareaRef}
                   value={editMatn}
                   onChange={(e) => setEditMatn(e.target.value)}
-                  className="w-full bg-surface-container-low border border-outline-variant/40 rounded-xl p-3 font-hadith-matn text-base leading-loose"
+                  placeholder="نص الحديث الشريف كاملاً بالتشكيل..."
+                  className="w-full min-h-[160px] bg-background border-2 border-outline-variant/40 focus:border-primary focus:outline-none rounded-xl p-4 font-hadith-matn text-lg leading-loose text-primary font-semibold resize-y"
                 />
               </div>
 
@@ -476,25 +572,45 @@ export function CurriculumManagerTab({
 
               <div>
                 <label className="text-xs font-bold text-on-surface block mb-1">
-                  الفائدة العقدية المستنبطة
+                  الفائدة العقدية ومعاني الغريب
                 </label>
                 <textarea
-                  rows={2}
+                  ref={benefitTextareaRef}
                   value={editBenefit}
                   onChange={(e) => setEditBenefit(e.target.value)}
-                  className="w-full bg-surface-container-low border border-outline-variant/40 rounded-lg px-3 py-2 text-sm"
+                  className="w-full min-h-[76px] bg-surface-container-low border border-outline-variant/40 rounded-lg px-3 py-2 text-sm leading-relaxed resize-y"
                 />
               </div>
 
-              <div className="flex justify-end pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-xs text-on-surface-variant">
+                  {hasUnsavedHadithChanges
+                    ? 'لديك تعديلات غير محفوظة على هذا الحديث.'
+                    : 'جميع بيانات ونص الحديث متطابقة مع بوابة الطالب.'}
+                </span>
                 <button
                   type="button"
+                  disabled={isSavingHadith}
                   onClick={handleSaveEditHadith}
-                  className="bg-primary hover:bg-primary-container text-on-primary font-bold px-space-xl py-space-sm rounded-xl shadow-md flex items-center gap-2 cursor-pointer transition-colors"
+                  className="bg-primary hover:bg-primary-container disabled:opacity-50 text-on-primary font-bold px-space-xl py-space-sm rounded-xl shadow-md flex items-center gap-2 cursor-pointer transition-colors"
                 >
-                  <span className="material-symbols-outlined text-lg">save</span>
-                  <span>حفظ جميع التعديلات</span>
+                  <span className="material-symbols-outlined text-lg">
+                    {isSavingHadith ? 'progress_activity' : 'save'}
+                  </span>
+                  <span>{isSavingHadith ? 'جاري الحفظ...' : 'حفظ تعديلات الحديث'}</span>
                 </button>
+              </div>
+
+              {/* Integrated Reciter Management & Add New Reciter (Upload or Live Record) */}
+              <div className="pt-space-md mt-space-md border-t border-outline-variant/30">
+                <ReciterQuickAddCard
+                  hadith={selectedHadith}
+                  collection={customAudios[selectedHadith.id]}
+                  onUploadReciterFile={onUploadReciterFile}
+                  onSetActiveReciter={onSetActiveReciter}
+                  onDeleteReciterTrack={onDeleteReciterTrack}
+                  onShowToast={onShowToast}
+                />
               </div>
             </div>
           )}
@@ -658,6 +774,20 @@ export function CurriculumManagerTab({
                       <button
                         type="button"
                         onClick={() => {
+                          const firstInChapter = hadiths.find((h) => h.chapterId === ch.id);
+                          setFilterChapterId(ch.id);
+                          setHadithSearch('');
+                          if (firstInChapter) setSelectedHadithId(firstInChapter.id);
+                          setSubMode('hadiths_edit');
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-primary/10 hover:bg-primary hover:text-on-primary text-primary cursor-pointer flex items-center gap-1 transition-colors"
+                      >
+                        <span className="material-symbols-outlined text-sm">menu_book</span>
+                        <span>تعديل أحاديث الباب</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
                           if (isEditing) {
                             setEditingChapterId(null);
                           } else {
@@ -670,7 +800,7 @@ export function CurriculumManagerTab({
                         }}
                         className="px-3 py-1.5 rounded-lg text-xs font-bold bg-surface-container-lowest border border-outline-variant/40 text-primary cursor-pointer"
                       >
-                        {isEditing ? 'إلغاء' : 'تعديل'}
+                        {isEditing ? 'إلغاء' : 'تعديل الباب'}
                       </button>
                       {chapters.length > 1 && (
                         <button
@@ -734,6 +864,11 @@ export function CurriculumManagerTab({
                               icon: chIcon,
                             });
                             setEditingChapterId(null);
+                            onShowToast(
+                              'تم تحديث الباب',
+                              'تم حفظ تعديلات الباب بنجاح وانعكست في بوابة الطالب.',
+                              'check_circle'
+                            );
                           }}
                           className="px-4 py-1.5 rounded-lg text-xs font-bold bg-primary text-on-primary cursor-pointer"
                         >

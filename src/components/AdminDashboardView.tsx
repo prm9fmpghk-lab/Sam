@@ -11,7 +11,6 @@ import type {
   ViewRoute,
 } from '../types';
 import {
-  formatSeconds,
   getEndTakhrijPhrase,
   getTakhrijPublisher,
   SUGGESTED_RECITERS,
@@ -19,10 +18,9 @@ import {
 } from '../data/constants';
 import { CurriculumManagerTab } from './CurriculumManagerTab';
 import { ExamManagerTab } from './ExamManagerTab';
+import { MAX_RECITERS_PER_HADITH, ReciterQuickAddCard } from './ReciterQuickAddCard';
 import { SupervisorAnalyticsTab } from './SupervisorAnalyticsTab';
 import { SupervisorManagementTab } from './SupervisorManagementTab';
-
-const MAX_RECITERS_PER_HADITH = 3;
 
 interface AdminDashboardViewProps {
   authToken: string;
@@ -137,23 +135,17 @@ export function AdminDashboardView({
   const [audioSearch, setAudioSearch] = useState('');
   const [selectedAudioHadithId, setSelectedAudioHadithId] = useState<number>(hadiths[0]?.id ?? 1);
   const [batchReciterName, setBatchReciterName] = useState(SUGGESTED_RECITERS[0]);
-  const [reciterNameDraft, setReciterNameDraft] = useState(SUGGESTED_RECITERS[0]);
-  const [urlDraft, setUrlDraft] = useState('');
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
 
-  // Quick inline edit inside Audio tab
+  // Quick inline edit inside Audio tab (auto-expands to full hadith text)
   const [isEditingInlineInAudio, setIsEditingInlineInAudio] = useState(false);
   const [inlineTitle, setInlineTitle] = useState('');
   const [inlineNarrator, setInlineNarrator] = useState('');
   const [inlineMatn, setInlineMatn] = useState('');
   const [inlineSource, setInlineSource] = useState('');
+  const inlineMatnRef = useRef<HTMLTextAreaElement | null>(null);
 
   const batchFileInputRef = useRef<HTMLInputElement | null>(null);
-  const singleFileInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     if (!isSuperAdmin && activeTab === 'supervisors') {
@@ -162,20 +154,12 @@ export function AdminDashboardView({
   }, [isSuperAdmin, activeTab]);
 
   useEffect(() => {
-    if (!isRecording) return;
-    const timer = setInterval(() => {
-      setRecordingSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isRecording]);
-
-  useEffect(() => {
-    return () => {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      }
-    };
-  }, []);
+    const el = inlineMatnRef.current;
+    if (el && isEditingInlineInAudio) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.max(150, el.scrollHeight + 8)}px`;
+    }
+  }, [inlineMatn, isEditingInlineInAudio]);
 
   // Issue Certificate form state
   const [certStudentName, setCertStudentName] = useState('');
@@ -342,7 +326,7 @@ export function AdminDashboardView({
     } else {
       onShowToast(
         'لم يتم رفع أي ملف مطابق',
-        'للمطابقة التلقائية سمِّ الملف برقم الحديث (مثل: 1.mp3) وتأكد أن الحديث لم يتجاوز ٣ قراء.',
+        `للمطابقة التلقائية سمِّ الملف برقم الحديث (مثل: 1.mp3) وتأكد أن الحديث لم يتجاوز ${toArabicDigits(MAX_RECITERS_PER_HADITH)} قراء.`,
         'info'
       );
     }
@@ -356,65 +340,6 @@ export function AdminDashboardView({
     setInlineNarrator(h.narrator);
     setInlineMatn(h.matn);
     setInlineSource(h.source);
-  };
-
-  const handleStartSupervisorRecording = async () => {
-    if (!selectedAudioHadith) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      onShowToast('غير مدعوم', 'المتصفح الحالي لا يدعم التسجيل المباشر من الميكروفون.', 'mic_off');
-      return;
-    }
-    const targetHadithId = selectedAudioHadith.id;
-    const chosenReciter = reciterNameDraft.trim() || 'تسجيل المشرف';
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      recordedChunksRef.current = [];
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-      };
-
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(recordedChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
-        if (blob.size > 0) {
-          try {
-            await onUploadReciterFile(
-              targetHadithId,
-              chosenReciter,
-              blob,
-              `تسجيل مباشر - الحديث ${toArabicDigits(
-                selectedAudioHadith.displayNumber ?? targetHadithId
-              )}.webm`
-            );
-          } catch (err) {
-            onShowToast(
-              'تعذر حفظ التسجيل',
-              err instanceof Error ? err.message : 'حاول مرة أخرى.',
-              'error'
-            );
-          }
-        }
-        setIsRecording(false);
-        setRecordingSeconds(0);
-      };
-
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setIsRecording(true);
-      setRecordingSeconds(0);
-    } catch {
-      onShowToast('تعذر الوصول للميكروفون', 'يرجى السماح بصلاحية الميكروفون في المتصفح.', 'mic_off');
-    }
-  };
-
-  const handleStopSupervisorRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
   };
 
   const filteredHadithsForAudio = sortedHadiths.filter((h) => {
@@ -436,10 +361,6 @@ export function AdminDashboardView({
     ? customAudios[selectedAudioHadith.id]
     : undefined;
   const selectedTracks = selectedCollection?.tracks || [];
-  const selectedActiveTrack =
-    selectedTracks.find((t) => t.reciterId === selectedCollection?.activeReciterId) ||
-    selectedTracks[0];
-  const isAtReciterCap = selectedTracks.length >= MAX_RECITERS_PER_HADITH;
 
   const uploadedAudioCount = Object.values(customAudios).filter(
     (c) => c.tracks && c.tracks.length > 0
@@ -597,6 +518,7 @@ export function AdminDashboardView({
         <CurriculumManagerTab
           chapters={chapters}
           hadiths={sortedHadiths}
+          customAudios={customAudios}
           onCreateChapter={onCreateChapter}
           onUpdateChapter={onUpdateChapter}
           onReorderChapters={onReorderChapters}
@@ -605,6 +527,9 @@ export function AdminDashboardView({
           onUpdateHadith={onUpdateHadith}
           onReorderHadiths={onReorderHadiths}
           onDeleteHadith={onDeleteHadith}
+          onUploadReciterFile={onUploadReciterFile}
+          onSetActiveReciter={onSetActiveReciter}
+          onDeleteReciterTrack={onDeleteReciterTrack}
           onShowToast={onShowToast}
         />
       )}
@@ -617,17 +542,17 @@ export function AdminDashboardView({
         <SupervisorManagementTab authToken={authToken} onShowToast={onShowToast} />
       )}
 
-      {/* Tab: Audio & Multi-Reciter Management (up to 3 reciters per Hadith) */}
+      {/* Tab: Audio & Multi-Reciter Management */}
       {activeTab === 'audio' && selectedAudioHadith && (
         <div className="space-y-space-lg">
           {/* Batch Upload & Search Header */}
           <div className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-sm border border-outline-variant/20 flex flex-col xl:flex-row xl:items-center justify-between gap-space-md">
             <div>
               <h2 className="font-headline-sm text-lg font-bold text-primary">
-                إدارة أصوات القراء (١ إلى ٣ قراء لكل حديث)
+                إدارة أصوات القراء وإضافة قراء جدد
               </h2>
               <p className="text-xs text-on-surface-variant mt-0.5">
-                يمكن إضافة حتى ٣ قراء مختلفين لكل حديث، ليتمكن الطالب من الاستماع والتبديل بينهم بسهولة.
+                أضف قراء جدداً لأي حديث برفع ملف صوتي أو التسجيل المباشر، ليظهر الصوت فوراً للطلاب في بوابة الطالب.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -696,7 +621,6 @@ export function AdminDashboardView({
                       type="button"
                       onClick={() => {
                         setSelectedAudioHadithId(h.id);
-                        setUrlDraft('');
                         setIsEditingInlineInAudio(false);
                       }}
                       className="w-full text-right cursor-pointer"
@@ -747,7 +671,7 @@ export function AdminDashboardView({
                               isSelected ? 'text-on-primary/80' : 'text-secondary'
                             }`}
                           >
-                            {toArabicDigits(tracksCount)} / ٣ قراء
+                            {toArabicDigits(tracksCount)} قارئ
                           </span>
                         </div>
                       </div>
@@ -815,7 +739,7 @@ export function AdminDashboardView({
                     <span>{isEditingInlineInAudio ? 'إغلاق التعديل' : 'تعديل سريع للنص'}</span>
                   </button>
                   <span className="text-xs font-bold text-primary bg-surface-container-low px-3 py-1.5 rounded-lg border border-outline-variant/20 tabular-nums">
-                    القراء: {toArabicDigits(selectedTracks.length)} / ٣
+                    القراء: {toArabicDigits(selectedTracks.length)}
                   </span>
                 </div>
               </div>
@@ -843,12 +767,14 @@ export function AdminDashboardView({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-secondary mb-1">نص الحديث</label>
+                    <label className="block text-xs font-bold text-secondary mb-1">
+                      نص الحديث كاملاً (قابل للتعديل المباشر)
+                    </label>
                     <textarea
-                      rows={4}
+                      ref={inlineMatnRef}
                       value={inlineMatn}
                       onChange={(e) => setInlineMatn(e.target.value)}
-                      className="w-full bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3 text-base font-hadith-matn leading-relaxed"
+                      className="w-full min-h-[150px] bg-surface-container-lowest border-2 border-outline-variant/40 focus:border-primary focus:outline-none rounded-xl p-4 text-lg font-hadith-matn leading-loose text-primary font-semibold resize-y"
                     />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -869,6 +795,11 @@ export function AdminDashboardView({
                           source: inlineSource.trim(),
                         });
                         setIsEditingInlineInAudio(false);
+                        onShowToast(
+                          'تم حفظ تعديلات الحديث',
+                          'تم تحديث نص الحديث بنجاح وانعكس للطلاب فوراً.',
+                          'check_circle'
+                        );
                       }}
                       className="px-4 py-2 rounded-lg text-xs font-bold bg-primary hover:bg-primary-container text-on-primary cursor-pointer"
                     >
@@ -905,219 +836,17 @@ export function AdminDashboardView({
                 </div>
               )}
 
-              {/* Assigned Reciters (1..3) */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-primary flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-lg text-secondary">
-                      record_voice_over
-                    </span>
-                    <span>القراء المسندون للحديث</span>
-                  </h4>
-                  <span className="text-xs font-semibold text-secondary tabular-nums">
-                    {toArabicDigits(selectedTracks.length)} من أصل ٣ قراء
-                  </span>
-                </div>
-
-                {selectedTracks.length > 0 ? (
-                  <div className="space-y-2">
-                    {selectedTracks.map((track) => {
-                      const isActive = track.reciterId === selectedActiveTrack?.reciterId;
-                      return (
-                        <div
-                          key={track.reciterId}
-                          className={`rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                            isActive
-                              ? 'bg-primary/5 border-primary'
-                              : 'bg-surface-container-low/70 border-outline-variant/20'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-bold text-primary">{track.reciterName}</span>
-                              {isActive && (
-                                <span className="text-[11px] font-bold bg-primary text-on-primary px-2 py-0.5 rounded-md">
-                                  الافتراضي
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-on-surface-variant truncate mt-0.5">
-                              {track.fileName}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <audio controls src={track.src} className="h-8 max-w-[200px]" />
-                            {!isActive && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onSetActiveReciter(selectedAudioHadith.id, track.reciterId)
-                                }
-                                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-primary hover:bg-primary-container text-on-primary cursor-pointer"
-                              >
-                                تعيين كافتراضي
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onDeleteReciterTrack(selectedAudioHadith.id, track.reciterId)
-                              }
-                              title="حذف صوت القارئ"
-                              className="p-1.5 rounded-lg text-error hover:bg-error-container cursor-pointer"
-                            >
-                              <span className="material-symbols-outlined text-base">delete</span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="bg-surface-container-low rounded-xl p-4 text-xs text-on-surface-variant text-center border border-dashed border-outline-variant/40">
-                    لا توجد أصوات قراء مضافة لهذا الحديث بعد. أضف القارئ الأول من النموذج أدناه.
-                  </div>
-                )}
-              </div>
-
-              {/* Add Reciter Form (Enforces max 3 reciters per Hadith) */}
-              <div className="bg-surface-container-low rounded-xl p-space-md border border-outline-variant/30 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-primary">
-                    إضافة صوت قارئ ({toArabicDigits(selectedTracks.length)} / ٣)
-                  </h4>
-                  {isAtReciterCap && (
-                    <span className="text-xs font-bold text-error">
-                      تم بلوغ الحد الأقصى (٣ قراء) — احذف أحد القراء لإضافة بديل
-                    </span>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-secondary mb-1.5">
-                    اختر اسم القارئ أو اكتب اسماً جديداً:
-                  </label>
-                  <div className="flex flex-wrap gap-1.5 mb-2">
-                    {SUGGESTED_RECITERS.map((name) => (
-                      <button
-                        key={name}
-                        type="button"
-                        disabled={isAtReciterCap}
-                        onClick={() => setReciterNameDraft(name)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors disabled:opacity-40 ${
-                          reciterNameDraft === name
-                            ? 'bg-primary text-on-primary'
-                            : 'bg-surface-container-lowest text-on-surface-variant hover:text-primary border border-outline-variant/30'
-                        }`}
-                      >
-                        {name}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="text"
-                    disabled={isAtReciterCap}
-                    value={reciterNameDraft}
-                    onChange={(e) => setReciterNameDraft(e.target.value)}
-                    placeholder="اكتب اسم القارئ..."
-                    className="w-full bg-surface-container-lowest border border-outline-variant/30 rounded-lg px-3 py-2 text-sm disabled:opacity-50"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={singleFileInputRef}
-                    type="file"
-                    accept="audio/*"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        try {
-                          await onUploadReciterFile(
-                            selectedAudioHadith.id,
-                            reciterNameDraft.trim() || 'قارئ مخصص',
-                            file,
-                            file.name
-                          );
-                        } catch (err) {
-                          onShowToast(
-                            'تعذر رفع الملف',
-                            err instanceof Error ? err.message : 'حاول مرة أخرى.',
-                            'error'
-                          );
-                        }
-                      }
-                      e.target.value = '';
-                    }}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    disabled={isAtReciterCap}
-                    onClick={() => singleFileInputRef.current?.click()}
-                    className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-primary hover:bg-primary-container disabled:opacity-40 text-on-primary flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-base">upload_file</span>
-                    <span>رفع ملف صوتي لهذا القارئ</span>
-                  </button>
-
-                  {!isRecording ? (
-                    <button
-                      type="button"
-                      disabled={isAtReciterCap}
-                      onClick={handleStartSupervisorRecording}
-                      className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-secondary text-on-secondary disabled:opacity-40 hover:opacity-90 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-base">mic</span>
-                      <span>تسجيل مباشر بصوت القارئ</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleStopSupervisorRecording}
-                      className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-error text-on-error flex items-center gap-1.5 cursor-pointer animate-pulse"
-                    >
-                      <span className="material-symbols-outlined text-base">stop_circle</span>
-                      <span>إيقاف وحفظ ({formatSeconds(recordingSeconds)})</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-                  <input
-                    type="url"
-                    disabled={isAtReciterCap}
-                    value={urlDraft}
-                    onChange={(e) => setUrlDraft(e.target.value)}
-                    placeholder="أو ألصق رابطاً مباشراً (HTTPS) لملف MP3 / M4A لهذا القارئ..."
-                    className="flex-1 bg-surface-container-lowest border border-outline-variant/30 rounded-lg px-3 py-2 text-xs disabled:opacity-50"
-                  />
-                  <button
-                    type="button"
-                    disabled={isAtReciterCap || !urlDraft.trim()}
-                    onClick={async () => {
-                      try {
-                        await onSaveReciterUrl(
-                          selectedAudioHadith.id,
-                          reciterNameDraft.trim() || 'قارئ مخصص',
-                          urlDraft.trim()
-                        );
-                        setUrlDraft('');
-                      } catch (err) {
-                        onShowToast(
-                          'تعذر ربط الصوت',
-                          err instanceof Error ? err.message : 'تحقق من الرابط.',
-                          'error'
-                        );
-                      }
-                    }}
-                    className="px-4 py-2 rounded-lg text-xs font-bold bg-secondary-container text-on-secondary-fixed disabled:opacity-40 cursor-pointer"
-                  >
-                    ربط الصوت واعتماده
-                  </button>
-                </div>
-              </div>
+              {/* Assigned Reciters & Add New Reciter (Upload File or Direct Mic Recording) */}
+              <ReciterQuickAddCard
+                hadith={selectedAudioHadith}
+                collection={selectedCollection}
+                onUploadReciterFile={onUploadReciterFile}
+                onSaveReciterUrl={onSaveReciterUrl}
+                onSetActiveReciter={onSetActiveReciter}
+                onDeleteReciterTrack={onDeleteReciterTrack}
+                onShowToast={onShowToast}
+                showUrlOption
+              />
             </div>
           </div>
         </div>

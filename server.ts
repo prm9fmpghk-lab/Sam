@@ -34,7 +34,7 @@ interface AuthenticatedRequest extends Request {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-const MAX_RECITERS_PER_HADITH = 3;
+const MAX_RECITERS_PER_HADITH = 10;
 const ALLOWED_AUDIO_EXTS = new Set(['mp3', 'wav', 'm4a', 'ogg', 'webm', 'aac', 'opus']);
 const SAFE_AUDIO_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(mp3|wav|m4a|ogg|webm|aac|opus)$/i;
 
@@ -799,7 +799,7 @@ async function startServer() {
 
     if (!matchingTrack && existingTracks.length >= MAX_RECITERS_PER_HADITH) {
       res.status(400).json({
-        error: 'الحد الأقصى للحديث الواحد هو ٣ قراء. يرجى حذف أحد القراء أو استبداله بنفس الاسم.',
+        error: 'الحد الأقصى للحديث الواحد هو ١٠ قراء. يرجى حذف أحد القراء أو استبداله بنفس الاسم.',
       });
       return;
     }
@@ -883,7 +883,7 @@ async function startServer() {
 
     if (!matchingTrack && existingTracks.length >= MAX_RECITERS_PER_HADITH) {
       res.status(400).json({
-        error: 'الحد الأقصى للحديث الواحد هو ٣ قراء. يرجى حذف أحد القراء أو استبداله بنفس الاسم.',
+        error: 'الحد الأقصى للحديث الواحد هو ١٠ قراء. يرجى حذف أحد القراء أو استبداله بنفس الاسم.',
       });
       return;
     }
