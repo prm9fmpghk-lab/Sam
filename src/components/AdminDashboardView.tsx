@@ -121,6 +121,7 @@ export function AdminDashboardView({
   const isSuperAdmin = currentSupervisor.role === 'super_admin';
 
   const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
+  const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [studentSearch, setStudentSearch] = useState('');
   const [showAddStudentForm, setShowAddStudentForm] = useState(false);
   const [newStudentName, setNewStudentName] = useState('');
@@ -394,6 +395,54 @@ export function AdminDashboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isSuperAdmin && (
+            <button
+              type="button"
+              disabled={isDownloadingZip}
+              onClick={async () => {
+                if (isDownloadingZip) return;
+                setIsDownloadingZip(true);
+                try {
+                  const res = await fetch('/api/export/project-zip', {
+                    headers: { Authorization: `Bearer ${authToken}` },
+                  });
+                  if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    throw new Error(data.error || 'تعذر تجهيز ملف المشروع المضغوط.');
+                  }
+                  const blob = await res.blob();
+                  const stamp = new Date().toISOString().slice(0, 10);
+                  const url = URL.createObjectURL(blob);
+                  const anchor = document.createElement('a');
+                  anchor.href = url;
+                  anchor.download = `aqidah-hadith-project-${stamp}.zip`;
+                  document.body.appendChild(anchor);
+                  anchor.click();
+                  anchor.remove();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+                  onShowToast(
+                    'بدأ تحميل المشروع كاملاً',
+                    'تم تجهيز ملف ZIP بكامل الكود وقاعدة البيانات والصوتيات.',
+                    'folder_zip'
+                  );
+                } catch (err) {
+                  onShowToast(
+                    'تعذر تحميل المشروع',
+                    err instanceof Error ? err.message : 'حاول مرة أخرى.',
+                    'error'
+                  );
+                } finally {
+                  setIsDownloadingZip(false);
+                }
+              }}
+              className="px-space-md py-space-xs rounded-lg text-sm font-semibold bg-secondary hover:opacity-90 disabled:opacity-50 text-on-secondary transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-base">
+                {isDownloadingZip ? 'progress_activity' : 'folder_zip'}
+              </span>
+              <span>{isDownloadingZip ? 'جاري ضغط المشروع...' : 'تحميل المشروع كاملاً (ZIP)'}</span>
+            </button>
+          )}
           <a
             href="/api/export/html"
             download="aqidah-hadith-portal.html"

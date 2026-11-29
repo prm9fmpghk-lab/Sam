@@ -7,6 +7,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type { ExamQuestionType, SupervisorUser } from './src/types.ts';
 import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from './server/auth.ts';
 import { buildStandaloneHtml } from './server/exportHtml.ts';
+import { buildProjectZipBuffer } from './server/exportZip.ts';
 import { transcribeArabicRecitationAudio } from './server/gemini.ts';
 import {
   AUDIO_DIR,
@@ -425,6 +426,28 @@ async function startServer() {
     res.setHeader('Content-Disposition', 'attachment; filename="aqidah-hadith-portal.html"');
     res.send(html);
   });
+
+  app.get(
+    '/api/export/project-zip',
+    requireAuth,
+    requireSuperAdmin,
+    (_req: AuthenticatedRequest, res: Response) => {
+      try {
+        const zipBuffer = buildProjectZipBuffer();
+        const stamp = new Date().toISOString().slice(0, 10);
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="aqidah-hadith-project-${stamp}.zip"`
+        );
+        res.setHeader('Content-Length', String(zipBuffer.length));
+        res.send(zipBuffer);
+      } catch (err) {
+        console.error('Project ZIP export failed:', err);
+        res.status(500).json({ error: 'تعذر إنشاء ملف ZIP للمشروع حالياً.' });
+      }
+    }
+  );
 
   app.post('/api/chapters', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
